@@ -1,17 +1,21 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Title } from '@angular/platform-browser';
+import { BehaviorSubject, catchError, of, switchMap } from 'rxjs';
 import { RequestService } from '../../services/request.service';
 import { HeaderService } from '../../../core/services/header.service';
 import { ServiceRequest } from '../../models/customer.models';
 import { RequestCardComponent } from '../../components/request-card/request-card.component';
+import { StatusChipComponent } from '../../../shared/components/status-chip/status-chip.component';
+import { errorMessage } from '../../../core/interceptors/error.interceptor';
 
 
 @Component({
   selector: 'app-my-requests',
   standalone: true,
-  imports: [CommonModule, RouterLink, RequestCardComponent],
+  imports: [CommonModule, RouterLink, RequestCardComponent, StatusChipComponent],
   template: `
     <div class="my-requests-page">
       <div class="requests-header-row">
@@ -49,6 +53,14 @@ import { RequestCardComponent } from '../../components/request-card/request-card
         </div>
       </div>
 
+      @if (loading()) {
+        <p role="status">Loading requests…</p>
+      } @else if (failure()) {
+        <p role="alert">{{ failure() }}</p>
+        <button type="button" class="btn btn-secondary" (click)="setTab(activeTab)">Try again</button>
+      } @else if (requests().length === 0) {
+        <p class="card empty-box">No requests found in this section.</p>
+      } @else {
       <!-- Desktop Table View (>= 1024px) -->
       <div class="desktop-table-card card">
         <table class="requests-table">
@@ -63,7 +75,7 @@ import { RequestCardComponent } from '../../components/request-card/request-card
             </tr>
           </thead>
           <tbody>
-            @for (req of requests; track req.id) {
+            @for (req of requests(); track req.id) {
               <tr>
                 <td>
                   <div class="job-meta">
@@ -81,13 +93,7 @@ import { RequestCardComponent } from '../../components/request-card/request-card
                   <span class="price-val">{{ (req.estimatedPrice === null || req.estimatedPrice === undefined) ? 'N/A' : ('Rs ' + (req.estimatedPrice | number)) }}</span>
                 </td>
                 <td>
-                  <span
-                    class="chip"
-                    [class.chip-green]="req.status === 'closed_paid' || req.status === 'completed'"
-                    [class.chip-orange]="req.status === 'waiting' || req.status === 'in_progress'"
-                  >
-                    {{ req.status === 'ai_analysis' ? 'Ready to book' : (req.status.replaceAll('_', ' ') | titlecase) }}
-                  </span>
+                  <app-status-chip [status]="req.status" />
                 </td>
                 <td class="text-right">
                   <a [routerLink]="['/customer/requests', req.id]" class="btn btn-secondary btn-sm">
@@ -102,15 +108,11 @@ import { RequestCardComponent } from '../../components/request-card/request-card
 
       <!-- Mobile List View (< 1024px, matches Screen 21 in PDF) -->
       <div class="mobile-requests-list">
-        @for (req of requests; track req.id) {
+        @for (req of requests(); track req.id) {
           <app-request-card [request]="req"></app-request-card>
         }
-        @if (requests.length === 0) {
-          <div class="card empty-box">
-            <p>No requests found in this section.</p>
-          </div>
-        }
       </div>
+      }
     </div>
   `,
   styles: [`
@@ -246,21 +248,21 @@ import { RequestCardComponent } from '../../components/request-card/request-card
         display: none;
       }
 
-      .empty-box {
-        text-align: center;
-        padding: 32px;
-        color: var(--color-text-muted);
-      }
     }
+    .empty-box { text-align: center; padding: 32px; color: var(--color-text-muted); }
   `]
 })
 export class MyRequestsComponent implements OnInit {
   private requestService = inject(RequestService);
   private headerService = inject(HeaderService);
   private title = inject(Title);
+  private readonly destroy = inject(DestroyRef);
+  private readonly tabs = new BehaviorSubject<'all' | 'active' | 'completed'>('all');
 
   activeTab: 'all' | 'active' | 'completed' = 'all';
-  requests: ServiceRequest[] = [];
+  readonly requests = signal<ServiceRequest[]>([]);
+  readonly loading = signal(true);
+  readonly failure = signal('');
 
   ngOnInit(): void {
     this.title.setTitle('My Requests | FixFlow');
@@ -269,17 +271,24 @@ export class MyRequestsComponent implements OnInit {
       showBack: false,
       showBell: true
     });
-    this.loadRequests();
+    this.tabs.pipe(
+      switchMap(tab => {
+        this.loading.set(true);
+        this.failure.set('');
+        return this.requestService.list(tab).pipe(catchError((error: unknown) => {
+          this.failure.set(errorMessage(error, 'Could not load your requests.'));
+          return of([]);
+        }));
+      }),
+      takeUntilDestroyed(this.destroy),
+    ).subscribe(requests => {
+      this.requests.set(requests);
+      this.loading.set(false);
+    });
   }
 
   setTab(tab: 'all' | 'active' | 'completed'): void {
     this.activeTab = tab;
-    this.loadRequests();
-  }
-
-  private loadRequests(): void {
-    this.requestService.list(this.activeTab).subscribe(data => {
-      this.requests = data;
-    });
+    this.tabs.next(tab);
   }
 }

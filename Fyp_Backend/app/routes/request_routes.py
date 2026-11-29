@@ -36,17 +36,22 @@ def create_request(
 
 @router.get("/requests", response_model=ApiResponse[list])
 def list_requests(
-    tab: Literal["all", "active", "completed"] | None = None,
+    tab: Literal["all", "active", "completed", "history"] | None = None,
     status: m.RequestStatus | None = None,
     user: m.User = Depends(get_current_user),
     db: Session = Depends(get_db), page: Pagination = Depends(),
 ):
-    return ApiResponse.wrap(RequestController(db).list_requests(request_scope(db, user), page, tab, status))
+    return ApiResponse.wrap(RequestController(db).list_requests(
+        request_scope(db, user), page, tab, status,
+        include_invoice=tab == "history" and user.role == m.UserRole.customer,
+    ))
 
 
 @router.get("/requests/{id}", response_model=ApiResponse[dict])
 def get_request(id: str, user: m.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return ApiResponse.wrap(format_request_response(request_record(db, user, id)))
+    return ApiResponse.wrap(format_request_response(
+        request_record(db, user, id), include_invoice=user.role == m.UserRole.customer,
+    ))
 
 
 @router.patch("/requests/{id}/category", response_model=ApiResponse[dict])

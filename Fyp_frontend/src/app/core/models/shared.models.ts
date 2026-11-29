@@ -104,9 +104,10 @@ export interface ServiceRequest {
   urgency: Urgency | null; // db: urgency
   status: RequestStatus; // db: status
   assignedTechnician?: TechnicianInfo | null; // db: assigned_technician_id
-  aiAnalysis?: AiAnalysis;
+  aiAnalysis?: AiAnalysis | null;
   bookingMode?: BookingMode;
   estimatedPrice?: number | null; // db: estimated_price
+  invoice?: Pick<InvoiceInfo, 'id' | 'status' | 'totalCost'> | null;
   createdAt: string; // db: created_at
   updatedAt?: string; // db: updated_at
 }

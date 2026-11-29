@@ -64,3 +64,25 @@ def test_text_only_and_unavailable_guidance(client, prefix, auth, monkeypatch):
     assert analysis["state"] == "failed" and analysis["visionState"] == "skipped"
     assert analysis["steps"] == []
     assert client.post(path + "/offers", headers=customer, json={"technicianId": 3}).status_code == 200
+
+
+def test_guidance_timeout_preserves_detection_and_booking(client, prefix, auth, monkeypatch, caplog):
+    monkeypatch.setattr(request_controller, "analyze_file", lambda _: {
+        "primary_issue": "waste_tap", "confidence": 0.82,
+    })
+
+    async def guidance_timeout(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(request_controller.chat_inference, "run", guidance_timeout)
+    customer = auth(5, "customer")
+    created = client.post(prefix + "/requests", headers=customer, data={"categoryId": 1}, files={"photo": image()})
+    assert created.status_code == 200, created.text
+    path = prefix + "/requests/" + created.json()["data"]["id"]
+    analysis = client.get(path + "/analysis", headers=customer).json()["data"]
+    assert analysis["state"] == "failed" and analysis["stage"] == "done"
+    assert analysis["visionState"] == "ready" and analysis["provenance"] == "yolo"
+    assert analysis["detectorLabel"] == "waste_tap" and analysis["finalCategoryId"] == 1
+    assert analysis["steps"] == []
+    assert "Ollama guidance timed out" in caplog.text
+    assert client.post(path + "/offers", headers=customer, json={"technicianId": 3}).status_code == 200

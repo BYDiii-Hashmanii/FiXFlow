@@ -54,3 +54,4 @@ def get_me(user: User = Depends(get_current_user)):
 @router.put("/users/me", response_model=ApiResponse[dict])
 def edit_me(payload: ProfileUpdate, user: User = Depends(require_role(UserRole.customer)), db: Session = Depends(get_db)):
     return ApiResponse.wrap(update_profile(db, user, payload))
+

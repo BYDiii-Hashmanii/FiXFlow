@@ -19,7 +19,7 @@ export class RequestService {
     return this.api.patch<ServiceRequest>(API.requests.category(id), { categoryId });
   }
 
-  getHistory() {
-    return this.api.get<ServiceRequest[]>(API.requests.list, { status: 'closed_paid' });
+  getHistory(offset: number, limit: number) {
+    return this.api.get<ServiceRequest[]>(API.requests.list, { tab: 'history', offset, limit });
   }
 }

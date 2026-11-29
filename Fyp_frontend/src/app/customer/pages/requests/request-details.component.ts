@@ -1,21 +1,28 @@
 import { ProtectedPhotoComponent } from '../../../shared/components/protected-photo.component';
 import { errorMessage } from '../../../core/interceptors/error.interceptor';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { catchError, combineLatest, distinctUntilChanged, map, of, startWith, Subject, switchMap } from 'rxjs';
 import { Title } from '@angular/platform-browser';
 import { RequestService } from '../../services/request.service';
 import { HeaderService } from '../../../core/services/header.service';
 import { ServiceRequest } from '../../models/customer.models';
+import { StatusChipComponent } from '../../../shared/components/status-chip/status-chip.component';
 
 
 @Component({
   selector: 'app-customer-request-details',
   standalone: true,
-  imports: [CommonModule, RouterLink, ProtectedPhotoComponent],
+  imports: [CommonModule, RouterLink, ProtectedPhotoComponent, StatusChipComponent],
   template: `
-    @if (failure) { <p role="alert">{{ failure }}</p> }
-    @if (request) {
+    @if (loading()) {
+      <p role="status">Loading request details…</p>
+    } @else if (failure()) {
+      <p role="alert">{{ failure() }}</p>
+      <button type="button" class="btn btn-secondary" (click)="retry()">Try again</button>
+    } @else if (request(); as request) {
       <div class="request-details-page">
         <div class="details-container">
           <!-- Photo Display Box (Matches Screen 22 in PDF) -->
@@ -26,8 +33,8 @@ import { ServiceRequest } from '../../models/customer.models';
           <!-- Problem summary details (Screen 22) -->
           <div class="details-card card">
             <div class="card-header-top">
-              <h2 class="problem-heading">{{ request.title ?? request.category }}</h2>
-              <span class="chip chip-blue" role="status">{{ request.status.replaceAll('_', ' ') | titlecase }}</span>
+              <h2 class="problem-heading">{{ request.title || request.category }}</h2>
+              <app-status-chip [status]="request.status" />
             </div>
 
             <div class="specs-list">
@@ -41,7 +48,7 @@ import { ServiceRequest } from '../../models/customer.models';
               </div>
               <div class="spec-row">
                 <span class="lbl">Access time</span>
-                <span class="val font-semibold">{{ request.accessTime }}</span>
+                <span class="val font-semibold">{{ request.accessTime || 'Not specified' }}</span>
               </div>
               <div class="spec-row">
                 <span class="lbl">Technician</span>
@@ -51,19 +58,36 @@ import { ServiceRequest } from '../../models/customer.models';
                 <span class="lbl">Company</span>
                 <span class="val">{{ request.assignedTechnician?.company ?? 'N/A' }}</span>
               </div>
-              <div class="spec-row">
-                <span class="lbl">Price</span>
-                <span class="val font-semibold">{{ (request.estimatedPrice === null || request.estimatedPrice === undefined) ? 'N/A' : ('Rs ' + (request.estimatedPrice | number) + ' / visit') }}</span>
-              </div>
+              @if (request.invoice && request.invoice.status !== 'draft') {
+                <div class="spec-row">
+                  <span class="lbl">{{ request.invoice.status === 'paid' ? 'Total paid' : 'Invoice total' }}</span>
+                  <span class="val font-semibold">Rs {{ request.invoice.totalCost | number }}</span>
+                </div>
+              } @else if (request.estimatedPrice != null && request.status !== 'closed_paid') {
+                <div class="spec-row">
+                  <span class="lbl">Technician rate</span>
+                  <span class="val font-semibold">Rs {{ request.estimatedPrice | number }}</span>
+                </div>
+              }
             </div>
 
-            <p class="issue-description">{{ request.description }}</p>
+            @if (request.description) { <p class="issue-description">{{ request.description }}</p> }
           </div>
 
-          <!-- Action Button: Track Job (Screen 22) -->
-          <a [routerLink]="['/customer/requests', request.id, 'track']" class="btn btn-primary btn-block btn-track">
-            Track Job
-          </a>
+          @if (request.status === 'ai_analysis') {
+            @if (request.aiAnalysis?.state === 'pending') {
+              <a [routerLink]="['/customer/ai', request.id, 'analysis']" class="btn btn-primary btn-block btn-track">Check analysis</a>
+            } @else if (request.categoryChoiceRequired) {
+              <a [routerLink]="['/customer/ai', request.id, 'result']" class="btn btn-primary btn-block btn-track">Choose category</a>
+            } @else {
+              <a [routerLink]="['/customer/requests', request.id, 'track']" class="btn btn-primary btn-block btn-track">Continue booking</a>
+            }
+          } @else if (request.status === 'waiting' || request.status === 'accepted' || request.status === 'in_progress' || request.status === 'completed') {
+            <a [routerLink]="['/customer/requests', request.id, 'track']" class="btn btn-primary btn-block btn-track">Track request</a>
+          }
+          @if (request.invoice && request.invoice.status !== 'draft') {
+            <a [routerLink]="['/customer/invoices', request.invoice.id]" class="btn btn-secondary btn-block btn-track">View invoice</a>
+          }
         </div>
       </div>
     }
@@ -182,23 +206,44 @@ export class CustomerRequestDetailsComponent implements OnInit {
   private headerService = inject(HeaderService);
   private route = inject(ActivatedRoute);
   private title = inject(Title);
+  private readonly destroy = inject(DestroyRef);
+  private readonly retryRequests = new Subject<void>();
 
-  request?: ServiceRequest;
-
-  failure = "";
+  readonly request = signal<ServiceRequest | null>(null);
+  readonly failure = signal('');
+  readonly loading = signal(true);
 
   ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id');
-    if (!id) return;
-    this.title.setTitle(`Request #${id} Details | FixFlow`);
-    this.headerService.setHeader({
-      title: 'Request Details',
-      showBack: true,
-      backUrl: '/customer/requests',
-      showBell: false
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroy)).subscribe(params => {
+      this.headerService.setHeader({
+        title: 'Request Details', showBack: true, showBell: false,
+        backUrl: params.get('from') === 'history' ? '/customer/history' : '/customer/requests',
+      });
     });
+    const id = this.route.paramMap.pipe(map(params => params.get('id')), distinctUntilChanged());
+    combineLatest([id, this.retryRequests.pipe(startWith(undefined))]).pipe(
+      switchMap(([requestId]) => {
+        this.loading.set(true);
+        this.failure.set('');
+        this.request.set(null);
+        if (!requestId) {
+          this.failure.set('Request not found.');
+          return of(null);
+        }
+        this.title.setTitle(`Request #${requestId} Details | FixFlow`);
+        return this.requestService.getById(requestId).pipe(catchError((error: unknown) => {
+          this.failure.set(errorMessage(error, 'Could not load this request.'));
+          return of(null);
+        }));
+      }),
+      takeUntilDestroyed(this.destroy),
+    ).subscribe(request => {
+      this.request.set(request);
+      this.loading.set(false);
+    });
+  }
 
-    this.requestService.getById(id).subscribe({ next: req => { this.request = req; },
-      error: (error: unknown) => { this.failure = errorMessage(error, 'Could not load this request.'); }, });
+  retry(): void {
+    this.retryRequests.next();
   }
 }

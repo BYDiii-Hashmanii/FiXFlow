@@ -3,8 +3,9 @@ from datetime import timezone
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
+from httpx import TimeoutException
 from sqlalchemy import update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.schemas.pagination import Pagination
 from app.config.settings import settings
@@ -85,8 +86,9 @@ def format_analysis(req: m.ServiceRequest) -> dict:
     }
 
 
-def format_request_response(req: m.ServiceRequest, *, include_analysis: bool = True) -> dict:
-    return {
+def format_request_response(req: m.ServiceRequest, *, include_analysis: bool = True,
+                            include_invoice: bool = False) -> dict:
+    response = {
         "id": req.request_no,
         "title": req.title,
         "customerId": str(req.customer_id),
@@ -107,6 +109,12 @@ def format_request_response(req: m.ServiceRequest, *, include_analysis: bool = T
         "createdAt": req.created_at.isoformat(),
         "updatedAt": req.updated_at.isoformat(),
     }
+    if include_invoice:
+        invoice = req.job.invoice if req.job else None
+        response["invoice"] = {
+            "id": invoice.invoice_no, "status": invoice.status.value, "totalCost": float(invoice.total_amount),
+        } if invoice and invoice.status != m.InvoiceStatus.draft else None
+    return response
 
 
 def analyze_file(path: Path) -> dict:
@@ -157,6 +165,7 @@ async def analyze_request(bind, request_id: int, photo: str | None) -> None:
             needs_guidance = req.analysis_state == "pending"
             db.commit()
     except Exception:
+        logger.exception("Image decision failed for request %s", request_id)
         record_analysis_failure(bind, request_id)
         return
     if needs_guidance:
@@ -199,12 +208,16 @@ async def complete_guidance(bind, request_id: int) -> None:
                        for index, instruction in enumerate(guidance.steps if req.diy_allowed else (), 1)],
             ))
             db.commit()
+    except (TimeoutError, TimeoutException):
+        logger.warning("Ollama guidance timed out for request %s (guidance budget: %gs)",
+                       request_id, settings.GUIDANCE_TIMEOUT_SECONDS)
+        record_analysis_failure(bind, request_id)
     except Exception:
+        logger.exception("Repair guidance failed for request %s", request_id)
         record_analysis_failure(bind, request_id)
 
 
 def record_analysis_failure(bind, request_id: int) -> None:
-    logger.exception("Analysis failed for request %s", request_id)
     with Session(bind) as db:
         req = db.get(m.ServiceRequest, request_id)
         if req and req.analysis_state == "pending":
@@ -243,20 +256,27 @@ class RequestController:
             raise
         return req
 
-    def list_requests(self, query, page: Pagination, tab=None, status_filter=None) -> list[dict]:
+    def list_requests(self, query, page: Pagination, tab=None, status_filter=None, *,
+                      include_invoice: bool = False) -> list[dict]:
         if tab == "active":
             query = query.filter(m.ServiceRequest.status.in_((
                 m.RequestStatus.ai_analysis, m.RequestStatus.waiting, m.RequestStatus.accepted,
                 m.RequestStatus.in_progress,
             )))
-        elif tab == "completed":
-            query = query.filter(m.ServiceRequest.status.in_((
+        elif tab in ("completed", "history"):
+            statuses = (
                 m.RequestStatus.closed_paid, m.RequestStatus.completed, m.RequestStatus.solved_by_customer,
-            )))
+            )
+            if tab == "history":
+                statuses += (m.RequestStatus.cancelled,)
+            query = query.filter(m.ServiceRequest.status.in_(statuses))
         elif status_filter:
             query = query.filter(m.ServiceRequest.status == status_filter)
         query = query.options(*request_loads()).order_by(m.ServiceRequest.created_at.desc(), m.ServiceRequest.id.desc())
-        return [format_request_response(req, include_analysis=False) for req in page.apply(query)]
+        if include_invoice:
+            query = query.options(selectinload(m.ServiceRequest.job).selectinload(m.Job.invoice))
+        return [format_request_response(req, include_analysis=False, include_invoice=include_invoice)
+                for req in page.apply(query)]
 
     def auto_select(self, req: m.ServiceRequest) -> dict:
         require_booking_category(req)

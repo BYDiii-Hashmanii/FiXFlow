@@ -72,6 +72,32 @@ def test_list_scope_and_signed_in_tracking(client, prefix, auth):
     assert "customer" not in tracking.json()["data"]
 
 
+def test_customer_request_history_and_invoice_summary(client, prefix, auth, database):
+    from app.database import models as m
+
+    with database() as db:
+        db.add_all([
+            m.ServiceRequest(request_no="FF-CANCELLED", customer_id=5, category_id=1, status=m.RequestStatus.cancelled),
+            m.ServiceRequest(request_no="FF-SOLVED", customer_id=5, category_id=1, status=m.RequestStatus.solved_by_customer),
+            m.ServiceRequest(request_no="FF-ACTIVE", customer_id=5, category_id=1, status=m.RequestStatus.ai_analysis),
+            m.ServiceRequest(request_no="FF-OTHER", customer_id=6, category_id=1, status=m.RequestStatus.cancelled),
+        ])
+        db.get(m.Invoice, 1).total_amount = 275
+        db.commit()
+
+    requests = prefix + "/requests"
+    customer = auth(5, "customer")
+    history = client.get(requests, headers=customer, params={"tab": "history"}).json()["data"]
+    assert {item["id"] for item in history} == {"FF-CANCELLED", "FF-SOLVED", "FF-TEST"}
+    expected = {"id": "INV-TEST", "status": "unpaid", "totalCost": 275}
+    assert next(item for item in history if item["id"] == "FF-TEST")["invoice"] == expected
+    assert client.get(requests + "/FF-TEST", headers=customer).json()["data"]["invoice"] == expected
+    assert "invoice" not in client.get(requests + "/FF-TEST", headers=auth(3, "technician")).json()["data"]
+    assert client.get(requests + "/FF-TEST", headers=auth(6, "customer")).status_code == 404
+    page = client.get(requests, headers=customer, params={"tab": "history", "limit": 1, "offset": 1}).json()["data"]
+    assert [item["id"] for item in page] == [history[1]["id"]]
+
+
 def test_multipart_rejects_non_images(client, prefix, auth):
     response = client.post(
         prefix + "/requests", headers=auth(5, "customer"),

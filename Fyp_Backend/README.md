@@ -26,7 +26,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 - Set `DATABASE_PATH` and `UPLOAD_DIR` to writable, backed-up locations when deploying. Existing project defaults are `fixflow.db` and `uploads/`.
 - Set `CORS_ORIGINS` to a JSON array of allowed browser origins. The defaults allow local Angular development on port 4200.
-- Set `YOLO_MODEL_PATH` to the authorized detector weights. The app can accept bookings when the weights are unavailable. `PRELOAD_IMAGE_MODEL=false` skips startup model loading. `IMAGE_TIMEOUT_SECONDS` and `CHAT_TIMEOUT_SECONDS` bound waits. `OLLAMA_MODEL_NAME` selects the model from a separately configured local Ollama service.
+- Set `YOLO_MODEL_PATH` to the authorized detector weights. The app can accept bookings when the weights are unavailable. `PRELOAD_IMAGE_MODEL=false` skips caching the model at startup. `IMAGE_TIMEOUT_SECONDS` and `CHAT_TIMEOUT_SECONDS` bound waits. `OLLAMA_MODEL_NAME` selects the model from a separately configured local Ollama service. `GUIDANCE_TIMEOUT_SECONDS` allows up to 90 seconds by default for background repair guidance. If guidance times out, the request keeps its image findings and can still proceed to booking when its category is resolved.
 - `SEED_DEMO` is off by default. To provision development data on a fresh scratch database, set `DATABASE_PATH` to a new file and `DEMO_PASSWORD` to a local password, then run `python -m app.database.seed`. Alternatively use `SEED_DEMO=true` with the same settings at startup. Public registration creates customers. An existing owner account creates technicians through the owner portal.
 
 Before migrating a populated database, stop writes and copy the SQLite file. Run reconciliation against a backup first:

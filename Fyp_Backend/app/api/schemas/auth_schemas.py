@@ -65,3 +65,4 @@ class UserResponse(BaseModel):
     avatarInitials: str
     address: str | None
     createdAt: str | None
+

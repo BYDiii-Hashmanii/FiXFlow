@@ -85,7 +85,9 @@ export class StatusChipComponent {
 
   get statusText(): string {
     switch (this.status) {
-      case 'closed_paid': return 'Closed · Paid';
+      case 'closed_paid': return 'Paid';
+      case 'ai_analysis': return 'Pre-booking';
+      case 'cancelled': return 'Cancelled';
       case 'in_progress': return 'Work in progress';
       case 'solved_by_customer': return 'Solved by customer';
       case 'waiting': return 'Waiting';

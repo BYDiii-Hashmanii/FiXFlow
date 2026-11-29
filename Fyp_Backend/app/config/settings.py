@@ -7,7 +7,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
 
@@ -32,7 +31,7 @@ class Settings(BaseSettings):
     IMAGE_TIMEOUT_SECONDS: float = Field(default=45, gt=0, le=60)
     DETECTION_CONFIDENCE_THRESHOLD: float = Field(default=0.5, gt=0, le=1)
     CHAT_TIMEOUT_SECONDS: float = Field(default=15, gt=0, le=60)
-    GUIDANCE_TIMEOUT_SECONDS: float = Field(default=45, gt=0, le=120)
+    GUIDANCE_TIMEOUT_SECONDS: float = Field(default=90, gt=0, le=120)
 
     @property
     def DATABASE_URL(self) -> str:
@@ -46,6 +45,5 @@ class Settings(BaseSettings):
         if self.DEV_MODE and not value:
             return token_urlsafe(48)
         raise RuntimeError("Set SECRET_KEY to at least 32 bytes, or enable DEV_MODE for a temporary local key.")
-
 
 settings = Settings()
