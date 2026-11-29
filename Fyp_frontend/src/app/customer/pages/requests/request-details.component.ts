@@ -63,7 +63,7 @@ import { StatusChipComponent } from '../../../shared/components/status-chip/stat
                   <span class="lbl">{{ request.invoice.status === 'paid' ? 'Total paid' : 'Invoice total' }}</span>
                   <span class="val font-semibold">Rs {{ request.invoice.totalCost | number }}</span>
                 </div>
-              } @else if (request.estimatedPrice != null && request.status !== 'closed_paid') {
+              } @else if (request.estimatedPrice !== null && request.estimatedPrice !== undefined && request.status !== 'closed_paid') {
                 <div class="spec-row">
                   <span class="lbl">Technician rate</span>
                   <span class="val font-semibold">Rs {{ request.estimatedPrice | number }}</span>
